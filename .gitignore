@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Environment
+.env
+.env.local
+
+# SQLite database files
+*.db
+*.db-shm
+*.db-wal
+backend/data/
+
+# Build outputs
+frontend/dist/
+dist/
+*.tsbuildinfo
+
+# Logs & OS
+*.log
+.DS_Store
