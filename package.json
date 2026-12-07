@@ -1,0 +1,12 @@
+{
+  "name": "pcr-signal-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "npm --prefix backend test",
+    "build": "npm --prefix frontend run build",
+    "backend": "npm --prefix backend run dev",
+    "frontend": "npm --prefix frontend run dev",
+    "start": "npm --prefix backend start"
+  }
+}
