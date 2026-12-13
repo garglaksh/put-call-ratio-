@@ -79,6 +79,10 @@ Full-stack Put-Call Ratio (PCR) & Option Chain analytics dashboard for Indian re
    ```
    Express will serve `frontend/dist` directly on `http://localhost:4000`.
 
+6. **Separate `frontend` / `backend` branch deployment (optional):**
+   - On the `frontend` branch, set `VITE_API_BASE_URL=https://<your-backend-url>` (see `frontend/.env.example`).
+   - On the `backend` branch, set `CORS_ORIGIN=https://<your-frontend-url>` in `.env`.
+
 ---
 
 ## Swapping Data Sources (Broker APIs)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';
 import { Activity, BarChart2, Bell, FlaskConical, History, LayoutDashboard } from 'lucide-react';
 import { fetchOptionChain } from './api/client';
@@ -7,11 +7,22 @@ import { ThemeToggle } from './components/ThemeToggle';
 import { SymbolControls } from './components/SymbolControls';
 import { StatusBanner } from './components/StatusBanner';
 import { DisclaimerBanner } from './components/DisclaimerBanner';
-import { DashboardPage } from './pages/DashboardPage';
-import { StrikesPage } from './pages/StrikesPage';
-import { HistoryPage } from './pages/HistoryPage';
-import { BacktestPage } from './pages/BacktestPage';
-import { AlertsPage } from './pages/AlertsPage';
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const StrikesPage = lazy(() =>
+  import('./pages/StrikesPage').then((m) => ({ default: m.StrikesPage }))
+);
+const HistoryPage = lazy(() =>
+  import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const BacktestPage = lazy(() =>
+  import('./pages/BacktestPage').then((m) => ({ default: m.BacktestPage }))
+);
+const AlertsPage = lazy(() =>
+  import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage }))
+);
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', Icon: LayoutDashboard },
@@ -139,13 +150,21 @@ function DashboardShell() {
           onRetry={() => loadOptionChain(true)}
         />
 
-        <Routes>
-          <Route path="/" element={<DashboardPage response={response} />} />
-          <Route path="/strikes" element={<StrikesPage response={response} />} />
-          <Route path="/history" element={<HistoryPage symbol={symbol} />} />
-          <Route path="/backtest" element={<BacktestPage symbol={symbol} />} />
-          <Route path="/alerts" element={<AlertsPage symbol={symbol} />} />
-        </Routes>
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-500">
+              Loading view…
+            </div>
+          }
+        >
+          <Routes>
+            <Route path="/" element={<DashboardPage response={response} />} />
+            <Route path="/strikes" element={<StrikesPage response={response} />} />
+            <Route path="/history" element={<HistoryPage symbol={symbol} />} />
+            <Route path="/backtest" element={<BacktestPage symbol={symbol} />} />
+            <Route path="/alerts" element={<AlertsPage symbol={symbol} />} />
+          </Routes>
+        </Suspense>
 
         <DisclaimerBanner />
       </main>
