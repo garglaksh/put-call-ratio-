@@ -13,4 +13,18 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('recharts') || id.includes('d3-')) return 'recharts-vendor';
+            if (id.includes('lucide-react')) return 'lucide-vendor';
+            if (id.includes('react')) return 'react-vendor';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
 });
