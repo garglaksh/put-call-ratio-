@@ -55,10 +55,13 @@ export async function sendTelegramMessage(text) {
  * Evaluate all enabled alert rules for a newly fetched live snapshot.
  * Triggers only when the PCR crosses the configured threshold and cooldown has elapsed.
  */
-export async function evaluateAlertsForMetrics(metrics) {
+export async function evaluateAlertsForMetrics(
+  metrics,
+  { store = db, sender = sendTelegramMessage } = {}
+) {
   if (!metrics || !metrics.symbol) return [];
 
-  const rules = db
+  const rules = store
     .listAlertRules()
     .filter((r) => r.enabled === 1 && r.symbol === metrics.symbol.toUpperCase());
 
@@ -104,10 +107,10 @@ export async function evaluateAlertsForMetrics(metrics) {
         `Support: ${metrics.support?.strikePrice ?? '—'} | Resistance: ${metrics.resistance?.strikePrice ?? '—'}\n` +
         `<i>Educational alert — not investment advice.</i>`;
 
-      const delivery = await sendTelegramMessage(message);
+      const delivery = await sender(message);
       const nowIso = new Date().toISOString();
 
-      db.insertAlertLog({
+      store.insertAlertLog({
         ruleId: rule.id,
         symbol: metrics.symbol,
         metric: rule.metric,
@@ -119,10 +122,10 @@ export async function evaluateAlertsForMetrics(metrics) {
         errorMessage: delivery.error,
       });
 
-      db.updateAlertObservation(rule.id, observedValue, nowIso);
+      store.updateAlertObservation(rule.id, observedValue, nowIso);
       triggered.push({ ruleId: rule.id, delivery, observedValue });
     } else {
-      db.updateAlertObservation(rule.id, observedValue, null);
+      store.updateAlertObservation(rule.id, observedValue, null);
     }
   }
 

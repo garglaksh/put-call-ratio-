@@ -1,26 +1,217 @@
 import { OptionChainProvider } from './baseProvider.js';
 import { config } from '../config.js';
 
+const KITE_SPOT_SYMBOL = {
+  NIFTY: 'NSE:NIFTY 50',
+  BANKNIFTY: 'NSE:NIFTY BANK',
+  FINNIFTY: 'NSE:NIFTY FIN SERVICE',
+};
+
+/**
+ * Parse Zerodha Kite NFO instruments CSV into option contract descriptors for a given symbol.
+ * Expected CSV header includes: instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,instrument_type,segment,exchange
+ */
+export function parseKiteNfoInstrumentsCsv(csvText, targetSymbol) {
+  const lines = String(csvText || '')
+    .split(/\r?\n/)
+    .filter((l) => l.trim().length > 0);
+  if (lines.length < 2) return [];
+
+  const header = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
+  const idx = {
+    tradingsymbol: header.indexOf('tradingsymbol'),
+    name: header.indexOf('name'),
+    expiry: header.indexOf('expiry'),
+    strike: header.indexOf('strike'),
+    instrumentType: header.indexOf('instrument_type'),
+    segment: header.indexOf('segment'),
+  };
+
+  const upper = targetSymbol.toUpperCase();
+  const contracts = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const cols = lines[i].split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+    const segment = cols[idx.segment];
+    const name = cols[idx.name];
+    const optType = cols[idx.instrumentType];
+    if (segment !== 'NFO-OPT' || name !== upper || (optType !== 'CE' && optType !== 'PE')) {
+      continue;
+    }
+
+    const expiry = cols[idx.expiry];
+    const strike = Number(cols[idx.strike]);
+    const tradingsymbol = cols[idx.tradingsymbol];
+    if (!expiry || !Number.isFinite(strike) || !tradingsymbol) continue;
+
+    contracts.push({ tradingsymbol, expiry, strike, instrumentType: optType });
+  }
+
+  return contracts;
+}
+
+/**
+ * Map Kite /quote response dictionary + option contracts into normalized OptionChainProvider rows.
+ */
+export function mapKiteQuotesToRows(contracts, quotesMap, targetExpiry) {
+  const byStrike = new Map();
+
+  for (const c of contracts) {
+    if (targetExpiry && c.expiry !== targetExpiry) continue;
+    const quoteKey = `NFO:${c.tradingsymbol}`;
+    const q = quotesMap?.[quoteKey];
+    if (!q) continue;
+
+    const entry = byStrike.get(c.strike) || {
+      strikePrice: c.strike,
+      expiryDate: c.expiry,
+      CE: {},
+      PE: {},
+    };
+
+    const leg = {
+      openInterest: Number(q.oi) || 0,
+      changeinOpenInterest: 0, // Kite /quote exposes oi, oi_day_high, oi_day_low
+      totalTradedVolume: Number(q.volume) || 0,
+      lastPrice: Number(q.last_price) || 0,
+    };
+
+    if (c.instrumentType === 'CE') entry.CE = leg;
+    else if (c.instrumentType === 'PE') entry.PE = leg;
+
+    byStrike.set(c.strike, entry);
+  }
+
+  return Array.from(byStrike.values()).sort((a, b) => a.strikePrice - b.strikePrice);
+}
+
 /**
  * Swappable broker adapter for Zerodha Kite Connect.
- * Plug in instrument token lookup + quote/OI fetching when ready.
+ * Uses /instruments/NFO CSV (cached 6h) + batched /quote calls (500 instruments per request).
  */
 export class ZerodhaKiteProvider extends OptionChainProvider {
   constructor() {
     super('kite');
+    this.instrumentsCache = null; // { csvText, fetchedAtMs }
   }
 
-  async fetchOptionChain(_symbol) {
+  _authHeaders() {
     if (!config.brokers.kiteApiKey || !config.brokers.kiteAccessToken) {
       throw new Error(
         'Zerodha Kite selected (DATA_SOURCE=kite), but KITE_API_KEY / KITE_ACCESS_TOKEN are missing in .env.'
       );
     }
-    // Kite Connect does not expose a single /option-chain endpoint natively;
-    // it requires fetching NFO instruments CSV + /quote?i=NFO:... batched by 500 instruments.
-    throw new Error(
-      'Zerodha Kite adapter scaffolded: wire your NFO instrument mapping & /quote batch call in backend/src/providers/brokerAdapters.js.'
-    );
+    return {
+      'X-Kite-Version': '3',
+      Authorization: `token ${config.brokers.kiteApiKey}:${config.brokers.kiteAccessToken}`,
+    };
+  }
+
+  async _getNfoInstrumentsCsv() {
+    const now = Date.now();
+    if (this.instrumentsCache && now - this.instrumentsCache.fetchedAtMs < 6 * 60 * 60 * 1000) {
+      return this.instrumentsCache.csvText;
+    }
+
+    const res = await fetch('https://api.kite.trade/instruments/NFO', {
+      headers: this._authHeaders(),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      throw new Error(`Kite instruments API returned HTTP ${res.status}`);
+    }
+    const csvText = await res.text();
+    this.instrumentsCache = { csvText, fetchedAtMs: now };
+    return csvText;
+  }
+
+  async _fetchQuoteBatch(instrumentKeys) {
+    const allQuotes = {};
+    const headers = this._authHeaders();
+
+    for (let i = 0; i < instrumentKeys.length; i += 450) {
+      const chunk = instrumentKeys.slice(i, i + 450);
+      const params = new URLSearchParams();
+      for (const k of chunk) params.append('i', k);
+
+      const res = await fetch(`https://api.kite.trade/quote?${params.toString()}`, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        throw new Error(`Kite quote API returned HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      if (json.status !== 'success' || !json.data) {
+        throw new Error(`Kite quote error: ${json.message || 'Unknown error'}`);
+      }
+      Object.assign(allQuotes, json.data);
+    }
+
+    return allQuotes;
+  }
+
+  async fetchOptionChain(symbol, requestedExpiry = null) {
+    const upper = symbol.toUpperCase();
+    const spotInstrument = KITE_SPOT_SYMBOL[upper];
+    if (!spotInstrument) {
+      throw new Error(`Unsupported symbol for Kite: ${symbol}`);
+    }
+
+    const csvText = await this._getNfoInstrumentsCsv();
+    const contracts = parseKiteNfoInstrumentsCsv(csvText, upper);
+    if (contracts.length === 0) {
+      throw new Error(`No NFO-OPT contracts found in Kite instruments for ${upper}`);
+    }
+
+    const expiryDates = Array.from(new Set(contracts.map((c) => c.expiry))).sort();
+    const targetExpiry =
+      requestedExpiry && expiryDates.includes(requestedExpiry) ? requestedExpiry : expiryDates[0];
+
+    // Fetch spot price first to focus strikes near spot if contract count is very large
+    const spotQuotes = await this._fetchQuoteBatch([spotInstrument]);
+    const spotQuote = spotQuotes[spotInstrument] || {};
+    const spotPrice = Number(spotQuote.last_price) || 0;
+    const prevClose = Number(spotQuote.ohlc?.close) || null;
+    const priceChangePct =
+      prevClose && spotPrice ? ((spotPrice - prevClose) / prevClose) * 100 : null;
+
+    const expiryContracts = contracts.filter((c) => c.expiry === targetExpiry);
+    const optionKeys = expiryContracts.map((c) => `NFO:${c.tradingsymbol}`);
+    const optionQuotes = await this._fetchQuoteBatch(optionKeys);
+    const rows = mapKiteQuotesToRows(expiryContracts, optionQuotes, targetExpiry);
+
+    return {
+      symbol: upper,
+      spotPrice,
+      previousClose: prevClose,
+      priceChangePct,
+      expiryDates,
+      rows,
+      sourceTimestamp: new Date().toISOString(),
+    };
+  }
+
+  async fetchMarketIndices() {
+    const keys = [
+      'NSE:NIFTY 50',
+      'NSE:NIFTY BANK',
+      'NSE:NIFTY FIN SERVICE',
+      'NSE:INDIA VIX',
+    ];
+    const quotes = await this._fetchQuoteBatch(keys);
+    const vix = Number(quotes['NSE:INDIA VIX']?.last_price) || null;
+    const indices = {};
+
+    for (const [k, q] of Object.entries(quotes)) {
+      const name = k.replace(/^NSE:/, '');
+      const last = Number(q.last_price) || 0;
+      const previousClose = Number(q.ohlc?.close) || 0;
+      const percentChange = previousClose ? ((last - previousClose) / previousClose) * 100 : 0;
+      indices[name] = { last, percentChange, previousClose };
+    }
+
+    return { indiaVix: vix, indices };
   }
 }
 

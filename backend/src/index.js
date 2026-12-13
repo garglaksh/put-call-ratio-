@@ -10,7 +10,15 @@ import { snapshotScheduler } from './scheduler/snapshotScheduler.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 
-app.use(cors());
+const corsOrigins =
+  config.corsOrigin === '*'
+    ? true
+    : config.corsOrigin
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+app.use(cors({ origin: corsOrigins }));
 app.use(express.json());
 
 app.use('/api', apiRouter);

@@ -14,6 +14,7 @@ export const SUPPORTED_SYMBOLS = ['NIFTY', 'BANKNIFTY', 'FINNIFTY'];
 export const config = {
   port: Number(process.env.PORT || 4000),
   nodeEnv: process.env.NODE_ENV || 'development',
+  corsOrigin: process.env.CORS_ORIGIN || '*',
   dataSource: (process.env.DATA_SOURCE || 'nse').toLowerCase(),
   cacheTtlMs: Math.min(Math.max(Number(process.env.CACHE_TTL_MS || 45000), 10000), 120000),
   snapshotIntervalMs: Math.max(Number(process.env.SNAPSHOT_INTERVAL_MS || 180000), 30000),
